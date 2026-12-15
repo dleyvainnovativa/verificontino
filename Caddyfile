@@ -1,0 +1,4 @@
+https://:8443 {
+    tls ./certs/dev.pem ./certs/dev-key.pem
+    reverse_proxy 127.0.0.1:8000
+}
