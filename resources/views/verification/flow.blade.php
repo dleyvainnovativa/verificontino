@@ -22,7 +22,7 @@
                 <div class="vg-brand">
                     {{-- Replace .vg-logo contents with <img src="…" alt="ContiSign"> to drop in the real logo --}}
                     <span class="vg-logo" role="img" aria-label="ContiSign">
-                        <span class="vg-logo__conti">Conti</span><span class="vg-logo__dot"></span><span class="vg-logo__sign">Sign</span>
+                        <span class="vg-logo__conti">Verifi</span><span class="vg-logo__dot"></span><span class="vg-logo__sign">Contino</span>
                     </span>
                 </div>
                 <div class="vg-steps" aria-hidden="true">
