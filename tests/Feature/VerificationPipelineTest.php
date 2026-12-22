@@ -9,6 +9,10 @@ use App\Jobs\DeliverWebhook;
 use App\Models\VerificationSession;
 use App\Services\FaceMatch\FakeFaceMatcher;
 use App\Services\Ocr\FakeOcrEngine;
+use App\Services\Qr\FakeQrReader;
+use App\Services\Qr\IneQrParser;
+use App\Services\Transcription\FakeTranscriber;
+use App\Services\Transcription\PhraseChallenge;
 use App\Services\Verificamex\FakeVerificamexClient;
 use App\Services\VerificationPipeline;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -36,12 +40,20 @@ class VerificationPipelineTest extends TestCase
         return $session->load('media');
     }
 
-    private function pipeline(string $ine = 'approve', string $face = 'approve', bool $unreadable = false): VerificationPipeline
-    {
+    private function pipeline(
+        string $ine = 'approve',
+        string $face = 'approve',
+        bool $unreadable = false,
+        string $qr = 'present',
+        string $transcript = '',
+    ): VerificationPipeline {
         return new VerificationPipeline(
             new FakeOcrEngine($unreadable),
             new FakeVerificamexClient($ine),
             new FakeFaceMatcher($face, 0.363),
+            new FakeQrReader(new IneQrParser(), $qr),
+            new FakeTranscriber($transcript),
+            new PhraseChallenge(),
         );
     }
 
@@ -117,5 +129,61 @@ class VerificationPipelineTest extends TestCase
         $session->refresh();
         $this->assertSame(SessionStatus::Failed, $session->status);
         $this->assertContains('missing_media', $session->result->reason_codes);
+    }
+
+    public function test_records_ine_qr_authenticity(): void
+    {
+        Queue::fake();
+        $session = $this->sessionWithMedia();
+
+        $this->pipeline()->run($session);
+
+        $session->refresh();
+        $this->assertTrue($session->result->qr_present);
+        $this->assertTrue($session->result->qr_result['is_ine_qr']);
+    }
+
+    public function test_absent_qr_does_not_change_the_decision_by_default(): void
+    {
+        Queue::fake();
+        $session = $this->sessionWithMedia();
+
+        $this->pipeline(qr: 'absent')->run($session);
+
+        $session->refresh();
+        // QR is informational unless verification.qr.require is enabled.
+        $this->assertSame(VerificationDecision::Approved->value, $session->result->decision->value);
+        $this->assertFalse($session->result->qr_present);
+    }
+
+    public function test_validates_the_spoken_phrase_when_assigned(): void
+    {
+        Queue::fake();
+        $session = $this->sessionWithMedia();
+        $session->metadata = ['liveness' => ['phrase' => [
+            'code' => '1234',
+            'text' => 'Confirmo mi identidad con el código 1 2 3 4',
+        ]]];
+        $session->save();
+
+        $this->pipeline(transcript: 'confirmo mi identidad con el código 1 2 3 4')->run($session);
+
+        $session->refresh();
+        $this->assertTrue($session->result->phrase_ok);
+        $this->assertSame(VerificationDecision::Approved->value, $session->result->decision->value);
+    }
+
+    public function test_phrase_mismatch_is_recorded_but_not_gated_by_default(): void
+    {
+        Queue::fake();
+        $session = $this->sessionWithMedia();
+        $session->metadata = ['liveness' => ['phrase' => ['code' => '1234', 'text' => 'código 1 2 3 4']]];
+        $session->save();
+
+        $this->pipeline(transcript: 'algo completamente distinto')->run($session);
+
+        $session->refresh();
+        $this->assertFalse($session->result->phrase_ok);
+        $this->assertSame(VerificationDecision::Approved->value, $session->result->decision->value);
     }
 }

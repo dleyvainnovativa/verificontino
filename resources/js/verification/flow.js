@@ -16,6 +16,10 @@ import { Camera } from './camera.js';
 import { Liveness } from './liveness.js';
 import { FaceAligner } from './face-aligner.js';
 import { DocumentScanner } from './document-scanner.js';
+import { preloadOpenCV } from './opencv-loader.js';
+import { assessQuality } from './image-quality.js';
+import { autoCrop } from './document-cropper.js';
+import { openManualCrop } from './manual-cropper.js';
 
 const cfg = window.VG_FLOW;
 
@@ -60,10 +64,11 @@ function setProgress(index) {
   });
 }
 
-let camera, detector, cur, currentIndex, capturing = false, reviewUrl = null;
+let camera, detector, cur, currentIndex, capturing = false, reviewUrl = null, reviewBlob = null;
 
 /* --- Consent ------------------------------------------------------------ */
 function startConsent() {
+  preloadOpenCV(); // warm up the CV runtime while the user reads the consent
   showScreen('screenConsent');
   setProgress(0);
   const check = $('vgConsentCheck');
@@ -122,39 +127,125 @@ async function doCapture() {
   loading.start(btn, 'Capturando…');
   let blob = null;
   try { blob = await camera.capture(); } catch (e) { console.error('Capture error', e); }
-  loading.stop(btn);
-  capturing = false;
 
   if (!blob || !blob.size) {
+    loading.stop(btn);
+    capturing = false;
     toast.error('La cámara aún no está lista. Intenta de nuevo.');
     startDetector(cur); // camera is still running — keep auto-capture alive
     return;
   }
+
+  // Post-process: auto-crop INE cards, then check sharpness. Everything here
+  // fails open — on any error we fall back to the raw capture and today's flow.
+  let processed = blob;
+  let quality = null;
+  btn.textContent = 'Procesando…';
+  try {
+    if (cur.detector === 'document') {
+      const res = await autoCrop(blob);
+      if (res && res.blob) processed = res.blob;
+    }
+    quality = await assessQuality(processed);
+  } catch (e) {
+    console.warn('Post-process skipped', e);
+  }
+  loading.stop(btn);
+  capturing = false;
+
   camera.stop();
-  showReview(currentIndex, blob);
+  showReview(currentIndex, processed, quality);
 }
 
 /* --- Review (confirm / repeat) ------------------------------------------ */
-function showReview(index, blob) {
-  const step = captureSteps[index];
+function setReviewImage(blob, step) {
   if (reviewUrl) URL.revokeObjectURL(reviewUrl);
   reviewUrl = URL.createObjectURL(blob);
-
   const img = $('vgReviewImg');
   img.src = reviewUrl;
   img.classList.toggle('vg-review__img--selfie', step.frame === 'selfie');
+}
+
+function showReview(index, blob, quality = null) {
+  const step = captureSteps[index];
+  reviewBlob = blob;
+  setReviewImage(blob, step);
   $('vgReviewBadge').textContent = step.badge;
   $('vgReviewTitle').innerHTML = step.review.titleHtml;
   $('vgReviewTip').textContent = step.review.tip;
 
+  applyQualityWarning(quality);
+
   setProgress(index);
   showScreen('screenReview');
 
-  $('vgReviewOkBtn').onclick = () => uploadAndNext(index, blob);
+  // OK uploads whatever the current review blob is (raw, auto-cropped, or
+  // manually cropped), so manual crop just has to update reviewBlob.
+  $('vgReviewOkBtn').onclick = () => uploadAndNext(index, reviewBlob);
   $('vgReviewRetryBtn').onclick = () => {
     if (reviewUrl) { URL.revokeObjectURL(reviewUrl); reviewUrl = null; }
     runCapture(index);
   };
+
+  // Manual crop is offered only for the INE steps, not the selfie.
+  const cropBtn = $('vgReviewCropBtn');
+  if (cropBtn) {
+    const canCrop = step.detector === 'document';
+    cropBtn.classList.toggle('vg-hidden', !canCrop);
+    cropBtn.onclick = canCrop ? () => startManualCrop(index) : null;
+  }
+}
+
+async function startManualCrop(index) {
+  const step = captureSteps[index];
+  let result = null;
+  try {
+    result = await openManualCrop(reviewBlob);
+  } catch (e) {
+    console.warn('Manual crop failed', e);
+    toast.error('No se pudo abrir el recorte.');
+    return;
+  }
+  if (!result) return; // cancelled — keep the current image
+
+  reviewBlob = result;
+  setReviewImage(result, step);
+
+  let quality = null;
+  try { quality = await assessQuality(result); } catch { /* fail open */ }
+  applyQualityWarning(quality);
+}
+
+/*
+ * Show a sharpness / brightness warning on the review screen and hide the
+ * generic glare tip while it's up. Non-blocking: the user can still continue,
+ * but the retake button is right there. Reuses the existing .vg-warn styling.
+ */
+function applyQualityWarning(quality) {
+  const tipWarn = $('vgReviewTip')?.closest('.vg-warn');
+  $('vgQualityWarn')?.remove();
+
+  const bad = !!(quality && (quality.blurry || quality.warn || quality.dark));
+  if (tipWarn) tipWarn.classList.toggle('vg-hidden', bad);
+  if (!bad) return;
+
+  const msg = quality.dark
+    ? 'La imagen se ve muy oscura. Busca mejor luz y vuelve a capturar.'
+    : quality.blurry
+      ? 'La imagen se ve borrosa y el texto podría no leerse bien. Te recomendamos repetir la captura.'
+      : 'La imagen podría verse algo borrosa. Si el texto no se lee claro, repite la captura.';
+
+  const scroll = document.querySelector('#screenReview .vg-screen__scroll');
+  const img = $('vgReviewImg');
+  if (!scroll || !img) return;
+
+  const el = document.createElement('div');
+  el.id = 'vgQualityWarn';
+  el.className = 'vg-warn';
+  el.setAttribute('role', 'alert');
+  el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L2 20h20z"/><path d="M12 9v5M12 17h.01"/></svg><span></span>';
+  el.querySelector('span').textContent = msg;
+  scroll.insertBefore(el, img);
 }
 
 async function uploadAndNext(index, blob) {
@@ -227,6 +318,7 @@ function runLiveness() {
 
     const liveness = new Liveness({
       video: $('vgVideoLive'),
+      phrase: cfg.livenessPhrase || null,
       onPrompt: ({ key, label, index, total }) => {
         cue.dataset.dir = key || '';
         icon.innerHTML = LIVE_ICONS[key] || LIVE_ICONS.default;

@@ -22,6 +22,39 @@ return [
         'fake_scenario' => env('VERIFICAMEX_FAKE_SCENARIO', 'approve'),
     ],
 
+    // INE back QR — authenticity cross-check only (never personal data; the
+    // data-bearing INE codes are encrypted and only the INE app can read them).
+    'qr' => [
+        'driver' => env('QR_DRIVER', 'fake'), // fake | php
+        // Scenario for the fake driver: present | absent | foreign
+        'fake_scenario' => env('QR_FAKE_SCENARIO', 'present'),
+        // When true, an approved result with no readable INE QR is routed to
+        // manual review instead. Default false → decision logic is unchanged.
+        'require' => (bool) env('QR_REQUIRE', false),
+    ],
+
+    // Spoken-phrase transcription for the liveness step.
+    'transcription' => [
+        'driver' => env('TRANSCRIBE_DRIVER', 'fake'), // fake | whisper | aws
+        'language' => env('TRANSCRIBE_LANGUAGE', 'es-MX'),
+        // A random phrase per session makes the spoken challenge anti-spoofing.
+        'randomize_phrase' => (bool) env('TRANSCRIBE_RANDOM_PHRASE', true),
+        // When true, an approved result whose phrase didn't match is routed to
+        // manual review. Default false → the phrase is an informational signal.
+        'require' => (bool) env('TRANSCRIBE_REQUIRE', false),
+
+        // whisper sidecar (see audio_service/).
+        'url' => env('TRANSCRIBE_URL', 'http://localhost:9000'),
+        'token' => env('TRANSCRIBE_TOKEN'),
+
+        // Amazon Transcribe (needs aws/aws-sdk-php + a scratch S3 bucket).
+        'aws' => [
+            'region' => env('TRANSCRIBE_AWS_REGION', env('AWS_DEFAULT_REGION', 'us-east-1')),
+            'bucket' => env('TRANSCRIBE_S3_BUCKET', ''),
+            'prefix' => env('TRANSCRIBE_S3_PREFIX', 'transcribe-tmp'),
+        ],
+    ],
+
     'ocr' => [
         // 'fake' (deterministic) or 'document' (real OCR + INE parser).
         'driver' => env('OCR_DRIVER', 'fake'),

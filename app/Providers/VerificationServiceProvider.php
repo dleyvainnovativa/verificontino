@@ -6,6 +6,8 @@ use App\Contracts\FaceMatcher;
 use App\Contracts\FirebaseTokenVerifier;
 use App\Contracts\OcrEngine;
 use App\Contracts\OcrTextExtractor;
+use App\Contracts\QrReader;
+use App\Contracts\Transcriber;
 use App\Contracts\VerificamexClient;
 use App\Services\Firebase\FakeFirebaseTokenVerifier;
 use App\Services\Firebase\KreaitFirebaseTokenVerifier;
@@ -16,6 +18,12 @@ use App\Services\Ocr\FakeOcrEngine;
 use App\Services\Ocr\IneParser;
 use App\Services\Ocr\TesseractTextExtractor;
 use App\Services\Ocr\TextractTextExtractor;
+use App\Services\Qr\FakeQrReader;
+use App\Services\Qr\IneQrParser;
+use App\Services\Qr\PhpQrReader;
+use App\Services\Transcription\AwsTranscribeTranscriber;
+use App\Services\Transcription\FakeTranscriber;
+use App\Services\Transcription\WhisperTranscriber;
 use App\Services\Verificamex\FakeVerificamexClient;
 use App\Services\Verificamex\HttpVerificamexClient;
 use Illuminate\Support\ServiceProvider;
@@ -70,6 +78,40 @@ class VerificationServiceProvider extends ServiceProvider
                 ),
                 default => new FakeOcrEngine(
                     unreadable: (bool) ($config['fake_unreadable'] ?? false),
+                ),
+            };
+        });
+
+        $this->app->singleton(QrReader::class, function () {
+            $config = config('verification.qr');
+            $parser = new IneQrParser();
+
+            return match ($config['driver'] ?? 'fake') {
+                'php' => new PhpQrReader(parser: $parser),
+                default => new FakeQrReader(
+                    parser: $parser,
+                    scenario: (string) ($config['fake_scenario'] ?? 'present'),
+                ),
+            };
+        });
+
+        $this->app->singleton(Transcriber::class, function () {
+            $config = config('verification.transcription');
+
+            return match ($config['driver'] ?? 'fake') {
+                'whisper' => new WhisperTranscriber(
+                    baseUrl: (string) ($config['url'] ?? ''),
+                    token: $config['token'] ?? null,
+                ),
+                'aws' => new AwsTranscribeTranscriber(
+                    region: (string) ($config['aws']['region'] ?? 'us-east-1'),
+                    bucket: (string) ($config['aws']['bucket'] ?? ''),
+                    prefix: (string) ($config['aws']['prefix'] ?? 'transcribe-tmp'),
+                    key: env('AWS_ACCESS_KEY_ID'),
+                    secret: env('AWS_SECRET_ACCESS_KEY'),
+                ),
+                default => new FakeTranscriber(
+                    text: (string) ($config['fake_text'] ?? ''),
                 ),
             };
         });

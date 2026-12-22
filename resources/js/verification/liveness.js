@@ -33,15 +33,17 @@ function euler(m) {
 }
 
 export class Liveness {
-  constructor({ video, onPrompt, onMeter }) {
+  constructor({ video, onPrompt, onMeter, phrase }) {
     this.video = video;
     this.onPrompt = onPrompt || (() => {});
     this.onMeter = onMeter || (() => {});
+    // Server-assigned random phrase (anti-spoofing); falls back to a default.
+    const spoken = phrase || 'Confirmo mi identidad';
     this.challenges = [
       { key: 'turn_right', label: 'Gira la cabeza a la derecha', test: (p) => p.yaw >= YAW_THRESHOLD },
       { key: 'turn_left', label: 'Gira la cabeza a la izquierda', test: (p) => p.yaw <= -YAW_THRESHOLD },
       { key: 'look_up', label: 'Levanta la cabeza', test: (p) => p.pitch <= -PITCH_THRESHOLD },
-      { key: 'say_phrase', label: 'Di en voz alta: "Confirmo mi identidad"', audio: true },
+      { key: 'say_phrase', label: `Di en voz alta: "${spoken}"`, audio: true },
     ];
   }
 

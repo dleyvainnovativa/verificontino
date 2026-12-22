@@ -97,6 +97,7 @@
                     </div>
                     <footer class="vg-screen__foot">
                         <button id="vgReviewOkBtn" class="vg-btn vg-btn--primary">Sí, se ve bien — continuar</button>
+                        <button id="vgReviewCropBtn" class="vg-btn vg-btn--ghost vg-hidden">✂ Ajustar recorte</button>
                         <button id="vgReviewRetryBtn" class="vg-btn vg-btn--ghost">↺ No, repetir captura</button>
                     </footer>
                 </section>
@@ -163,6 +164,7 @@
             mediaUrl: @json(route('verification.media', $session)),
             completeUrl: @json(route('verification.complete', $session)),
             statusUrl: @json(route('verification.status', $session)),
+            livenessPhrase: @json($session->metadata['liveness']['phrase']['text'] ?? null),
         };
     </script>
 </body>

@@ -23,8 +23,45 @@
                             <tr><td>OCR legible</td><td>@include('admin.sessions._bool', ['v' => $r->ocr_ok])</td></tr>
                             <tr><td>INE en lista nominal</td><td>@include('admin.sessions._bool', ['v' => $r->verificamex_valid])</td></tr>
                             <tr><td>Rostro coincide</td><td>@include('admin.sessions._bool', ['v' => $r->face_matched])</td></tr>
-                            <tr><td>Puntaje de rostro</td><td class="mono">{{ $r->face_score !== null ? number_format($r->face_score, 4) : '—' }}</td></tr>
+                            <tr>
+                                <td>Similitud de rostro</td>
+                                <td class="mono">
+                                    {{ $r->face_percent !== null ? $r->face_percent . '%' : '—' }}
+                                    @if ($r->face_score !== null)
+                                        <span class="text-muted">({{ number_format($r->face_score, 4) }})</span>
+                                    @endif
+                                </td>
+                            </tr>
                             <tr><td>Prueba de vida superada</td><td>@include('admin.sessions._bool', ['v' => $r->liveness_ok])</td></tr>
+                            <tr>
+                                <td>Autenticidad QR</td>
+                                <td>
+                                    @php($qr = $r->qr_result)
+                                    @if ($qr && ($qr['is_ine_qr'] ?? false))
+                                        <span class="b b--ok mono">INE verificado</span>
+                                        @if (!empty($qr['matches_ocr']))<span class="b b--ok mono">coincide OCR</span>@endif
+                                    @elseif ($r->qr_present)
+                                        <span class="b b--warn mono">QR no-INE</span>
+                                    @else
+                                        <span class="b b--muted mono">no detectado</span>
+                                    @endif
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Frase hablada</td>
+                                <td>
+                                    @if ($r->phrase_ok === null)
+                                        <span class="b b--muted mono">sin verificar</span>
+                                    @elseif ($r->phrase_ok)
+                                        <span class="b b--ok mono">coincide</span>
+                                    @else
+                                        <span class="b b--bad mono">no coincide</span>
+                                    @endif
+                                    @if (!empty($r->transcript['heard']))
+                                        <span class="text-muted">(escuchó: “{{ \Illuminate\Support\Str::limit($r->transcript['heard'], 60) }}”)</span>
+                                    @endif
+                                </td>
+                            </tr>
                         </tbody>
                     </table>
                     @if (!empty($r->reason_codes))

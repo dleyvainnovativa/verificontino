@@ -6,6 +6,7 @@ use App\Enums\MediaType;
 use App\Jobs\ProcessVerification;
 use App\Models\VerificationSession;
 use App\Services\SessionService;
+use App\Services\Transcription\PhraseChallenge;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,6 +23,7 @@ class VerificationFlowController extends Controller
 {
     public function __construct(
         private readonly SessionService $sessions,
+        private readonly PhraseChallenge $phrases,
     ) {}
 
     /** Render the flow. */
@@ -36,8 +38,28 @@ class VerificationFlowController extends Controller
         }
 
         $this->sessions->markInProgress($session);
+        $this->ensurePhrase($session);
 
         return view('verification.flow', ['session' => $session]);
+    }
+
+    /** Assign a random spoken-phrase challenge once, stored in metadata. */
+    private function ensurePhrase(VerificationSession $session): void
+    {
+        if (! config('verification.transcription.randomize_phrase', true)) {
+            return;
+        }
+
+        $meta = $session->metadata ?? [];
+        if (! empty($meta['liveness']['phrase']['code'])) {
+            return; // already assigned — keep it stable across reloads
+        }
+
+        $meta['liveness'] = array_merge($meta['liveness'] ?? [], [
+            'phrase' => $this->phrases->generate(),
+        ]);
+        $session->metadata = $meta;
+        $session->save();
     }
 
     /** Receive one captured artifact (selfie, INE side, or liveness video). */
@@ -146,7 +168,11 @@ class VerificationFlowController extends Controller
         ]);
 
         if (isset($validated['liveness'])) {
-            $session->metadata = array_merge($session->metadata ?? [], ['liveness' => $validated['liveness']]);
+            // Merge INTO the existing liveness data so the assigned phrase
+            // challenge (stored on show) is preserved, not overwritten.
+            $meta = $session->metadata ?? [];
+            $meta['liveness'] = array_merge($meta['liveness'] ?? [], $validated['liveness']);
+            $session->metadata = $meta;
             $session->save();
         }
 
