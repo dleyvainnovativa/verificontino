@@ -9,7 +9,7 @@
  * All thresholds are starting points measured at WORK_W — TUNE them on real
  * device captures (phone cameras and INE print vary a lot).
  */
-import { loadOpenCV, opencvReady } from './opencv-loader.js';
+import { opencvReady } from './opencv-loader.js';
 import { toCanvas } from './image-utils.js';
 
 const WORK_W = 1000; // analyze at a fixed width so thresholds stay comparable
@@ -35,9 +35,13 @@ export async function assessQuality(source, opts = {}) {
     return failOpen('decode');
   }
 
+  // Use OpenCV only if it's already warm — never block a capture to download
+  // and compile the ~10 MB WASM on the main thread (that froze "Procesando…").
   try {
-    const cv = opencvReady() ? window.cv : await loadOpenCV();
-    return assessWithOpenCV(cv, canvas, opts);
+    if (opencvReady()) {
+      return assessWithOpenCV(window.cv, canvas, opts);
+    }
+    return assessWithCanvas(canvas);
   } catch {
     try {
       return assessWithCanvas(canvas);

@@ -10,25 +10,29 @@
  * `orderCorners` and `warpToCanvas` are exported for the manual-crop UI
  * (next increment) so both paths share one perspective warp.
  */
-import { loadOpenCV, opencvReady } from './opencv-loader.js';
+import { opencvReady } from './opencv-loader.js';
 import { toCanvas, canvasToBlob, toBlob } from './image-utils.js';
 
 const DETECT_W = 900;       // downscale for contour detection (speed)
 const MIN_AREA_FRAC = 0.20; // the card must cover at least this much of the frame
+// Cap the resolution OpenCV ever processes. Phone photos are 12 MP+; running
+// imread/warpPerspective at full res can take seconds and allocate hundreds of
+// MB in WASM (heat + freeze + OOM). ~1600px is plenty for OCR.
+const PROCESS_W = 1600;
 
 /**
  * @returns {Promise<{blob:Blob, cropped:boolean, quad?:Array, backend:string}>}
  */
 export async function autoCrop(source, opts = {}) {
-  let cv;
-  try {
-    cv = opencvReady() ? window.cv : await loadOpenCV();
-  } catch {
-    return { blob: await toBlob(source), cropped: false, backend: 'none' };
+  // Only auto-crop if OpenCV is already warm (preloaded on the INE step).
+  // Never block the capture to load the WASM; fall back to the raw frame.
+  if (! opencvReady()) {
+    return { blob: await toBlob(source), cropped: false, backend: 'not-ready' };
   }
+  const cv = window.cv;
 
   try {
-    const canvas = await toCanvas(source);
+    const canvas = await toCanvas(source, PROCESS_W);
     const quad = detectCardQuad(cv, canvas, opts);
     if (!quad) {
       return { blob: await canvasToBlob(canvas), cropped: false, backend: 'opencv' };

@@ -68,7 +68,6 @@ let camera, detector, cur, currentIndex, capturing = false, reviewUrl = null, re
 
 /* --- Consent ------------------------------------------------------------ */
 function startConsent() {
-  preloadOpenCV(); // warm up the CV runtime while the user reads the consent
   showScreen('screenConsent');
   setProgress(0);
   const check = $('vgConsentCheck');
@@ -79,9 +78,17 @@ function startConsent() {
 }
 
 /* --- Photo capture ------------------------------------------------------ */
+// Global kill-switch for the OpenCV features (#2 crop, #5 blur). Set
+// window.VG_DISABLE_CV = true to fall back to the plain capture flow — handy
+// for isolating performance issues on a device.
+const cvEnabled = () => !window.VG_DISABLE_CV;
+
 async function runCapture(index) {
   currentIndex = index;
   cur = captureSteps[index];
+  // Warm up OpenCV only when we reach an INE step (not during the selfie, where
+  // MediaPipe is already loading), and only if CV is enabled.
+  if (cur.detector === 'document' && cvEnabled()) preloadOpenCV();
   setProgress(index);
   showScreen('screenCapture');
 
@@ -142,11 +149,13 @@ async function doCapture() {
   let quality = null;
   btn.textContent = 'Procesando…';
   try {
-    if (cur.detector === 'document') {
-      const res = await autoCrop(blob);
-      if (res && res.blob) processed = res.blob;
+    if (cvEnabled()) {
+      if (cur.detector === 'document') {
+        const res = await autoCrop(blob);
+        if (res && res.blob) processed = res.blob;
+      }
+      quality = await assessQuality(processed);
     }
-    quality = await assessQuality(processed);
   } catch (e) {
     console.warn('Post-process skipped', e);
   }
@@ -190,7 +199,7 @@ function showReview(index, blob, quality = null) {
   // Manual crop is offered only for the INE steps, not the selfie.
   const cropBtn = $('vgReviewCropBtn');
   if (cropBtn) {
-    const canCrop = step.detector === 'document';
+    const canCrop = step.detector === 'document' && cvEnabled();
     cropBtn.classList.toggle('vg-hidden', !canCrop);
     cropBtn.onclick = canCrop ? () => startManualCrop(index) : null;
   }

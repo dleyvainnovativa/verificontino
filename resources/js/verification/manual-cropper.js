@@ -10,7 +10,7 @@
  * The overlay is self-contained: it injects its own <style> once and removes
  * all its DOM on apply/cancel, so it needs no Blade or theme.css changes.
  */
-import { loadOpenCV, opencvReady } from './opencv-loader.js';
+import { opencvReady } from './opencv-loader.js';
 import { toCanvas, canvasToBlob } from './image-utils.js';
 import { warpToCanvas } from './document-cropper.js';
 
@@ -47,12 +47,14 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 export async function openManualCrop(blob) {
   injectStyle();
 
-  const srcCanvas = await toCanvas(blob); // full-resolution source
+  // Cap resolution so the on-device perspective warp stays cheap (see cropper).
+  const srcCanvas = await toCanvas(blob, 1600);
   const natW = srcCanvas.width;
   const natH = srcCanvas.height;
 
-  let cv = null;
-  try { cv = opencvReady() ? window.cv : await loadOpenCV(); } catch { cv = null; }
+  // Use OpenCV only if already warm; otherwise fall back to a bounding-box
+  // crop. Never block here to download/compile the WASM.
+  const cv = opencvReady() ? window.cv : null;
 
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
