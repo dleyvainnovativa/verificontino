@@ -86,9 +86,14 @@ const cvEnabled = () => !window.VG_DISABLE_CV;
 async function runCapture(index) {
   currentIndex = index;
   cur = captureSteps[index];
-  // Warm up OpenCV only when we reach an INE step (not during the selfie, where
-  // MediaPipe is already loading), and only if CV is enabled.
-  if (cur.detector === 'document' && cvEnabled()) preloadOpenCV();
+  // OpenCV.js compiles a ~10 MB WASM module on the main thread, which stalls
+  // the live camera (black preview). Keep it OFF by default: auto-crop (#2)
+  // then no-ops and the blur check (#5) uses its canvas fallback — the flow
+  // stays smooth. Opt in with window.VG_ENABLE_OPENCV once OpenCV is moved to
+  // a Web Worker (off the main thread).
+  if (cur.detector === 'document' && cvEnabled() && window.VG_ENABLE_OPENCV) {
+    preloadOpenCV();
+  }
   setProgress(index);
   showScreen('screenCapture');
 
